@@ -771,14 +771,26 @@ def calc_metrics(
         calmar = 0.0
 
     # Sortino: zero-target downside RMS, with all return periods in the divisor.
+    # A path with no losing bar has no downside risk to measure; the old
+    # ``1e-10`` fallback divided by a fabricated epsilon and reported
+    # ~1e7-1e9 ratios for genuinely downside-free runs (issue #2524). As
+    # with the degenerate-dispersion guard for Sharpe/IR above, only a
+    # denominator that is genuinely non-zero earns a ratio; a downside
+    # deviation at or below the same degeneracy threshold reports the
+    # ``0.0`` undefined sentinel.
     if returns_finite:
         downside = port_ret[port_ret < 0]
         downside_deviation = (
             float(np.sqrt((downside**2).sum() / len(port_ret)))
             if len(downside) > 0
-            else 1e-10  # Preserve the existing no-downside fallback.
+            else 0.0
         )
-        sortino = float(port_ret.mean() / (downside_deviation + 1e-10) * np.sqrt(bpy))
+        downside_defined = downside_deviation > _DEGENERATE_DISPERSION_ATOL
+        sortino = (
+            float(port_ret.mean() / downside_deviation * np.sqrt(bpy))
+            if downside_defined
+            else 0.0
+        )
     else:
         sortino = 0.0
     if not np.isfinite(sortino):

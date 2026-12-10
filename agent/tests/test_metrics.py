@@ -411,8 +411,9 @@ class TestCalcMetrics:
     def test_single_bar_equity_metrics_finite(self) -> None:
         # A one-bar backtest yields a single-observation return series.
         # ``Series.std()`` (ddof=1) is NaN for a single element, which used
-        # to poison Sharpe and the information ratio (Sortino was already
-        # guarded). Every risk metric must stay finite.
+        # to poison Sharpe and the information ratio. With no losing bar the
+        # Sortino denominator is undefined too, so every risk metric must
+        # stay finite and report the ``0.0`` sentinel.
         eq = pd.Series([1_000_000.0], index=pd.bdate_range("2025-01-01", periods=1))
         bench_ret = pd.Series([0.0], index=eq.index)
         m = calc_metrics(eq, [], 1_000_000, 252, bench_ret=bench_ret)
@@ -420,6 +421,7 @@ class TestCalcMetrics:
                     "annual_return", "max_drawdown", "calmar"):
             assert math.isfinite(m[key]), f"{key} is not finite: {m[key]!r}"
         assert m["sharpe"] == 0.0
+        assert m["sortino"] == 0.0
         assert m["information_ratio"] == 0.0
 
     def test_final_value(self) -> None:
@@ -427,10 +429,15 @@ class TestCalcMetrics:
         m = calc_metrics(eq, [], 1_000_000, 252)
         assert m["final_value"] == pytest.approx(1_200_000, rel=0.01)
 
-    def test_sortino_positive_for_growth(self) -> None:
+    def test_sortino_undefined_for_no_downside_growth(self) -> None:
+        # The growing-equity fixture never loses a bar, so downside risk is
+        # unmeasurable. The old epsilon fallback reported Sortino ~5.7e7 for
+        # this curve while Sharpe stayed sensible; report the ``0.0``
+        # undefined sentinel instead (issue #2524).
         eq = self._growing_equity()
         m = calc_metrics(eq, [], 1_000_000, 252)
-        assert m["sortino"] > 0
+        assert m["sortino"] == 0.0
+        assert m["sharpe"] > 0
 
     def test_calmar_positive_for_drawdown(self) -> None:
         """Growing equity with a dip should have positive Calmar."""
