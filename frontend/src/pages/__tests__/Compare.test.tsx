@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Compare } from "../Compare";
 import type { RunData } from "@/lib/api";
 
@@ -115,6 +115,38 @@ describe("Compare page", () => {
     }
   });
 
+  it.each([
+    { name: "JSON null", metrics: { annual_return: null }, delta: "\u2014", value: "\u2014", verdict: false },
+    { name: "key absent", metrics: {}, delta: "\u2014", value: "\u2014", verdict: false },
+    { name: "true zero", metrics: { annual_return: 0 }, delta: "\u2193 Worse: -4.00%", value: "0.00%", verdict: true },
+    { name: "finite equal", metrics: { annual_return: 0.04 }, delta: "0.00%", value: "4.00%", verdict: false },
+  ])('annual_return $name -> compare cell "$value", delta "$delta"', async ({ metrics, delta, value, verdict }) => {
+    apiMock.getRun.mockImplementation((runId: string) => Promise.resolve({
+      status: "success",
+      run_id: runId,
+      metrics: runId === "right" ? metrics : { annual_return: 0.04 },
+    }));
+
+    render(<Compare />);
+
+    const label = await screen.findByText("Annualized Return");
+    const row = label.closest("tr")!;
+    const cells = within(row).getAllByRole("cell");
+    // Baseline always carries the finite 4.00%.
+    expect(cells[1].textContent).toBe("4.00%");
+    // Compare side: unavailable renders the placeholder, true zero stays numeric.
+    expect(cells[2].textContent).toBe(value);
+    // Delta: unavailable produces no delta at all; genuine numbers still compare.
+    expect(cells[3].textContent).toBe(delta);
+    if (verdict) {
+      expect(within(cells[3]).getByText("Worse:")).toHaveClass("sr-only");
+    } else {
+      expect(within(cells[3]).queryByText(/^(Better|Worse):$/)).not.toBeInTheDocument();
+      expect(within(row).queryByText("\u2191")).not.toBeInTheDocument();
+      expect(within(row).queryByText("\u2193")).not.toBeInTheDocument();
+    }
+  });
+
   it("localizes the title and gives metric deltas non-color verdicts", async () => {
     apiMock.getRun.mockImplementation((runId: string) => Promise.resolve({
       status: "success",
@@ -129,8 +161,8 @@ describe("Compare page", () => {
     expect(screen.getByRole("heading", { level: 1, name: "Strategy Comparison" })).toHaveClass("text-2xl", "font-semibold");
     expect(await screen.findByText("Better:")).toHaveClass("sr-only");
     expect(screen.getByText("Worse:")).toHaveClass("sr-only");
-    expect(screen.getByText("\u2191")).toHaveAttribute("aria-hidden", "true");
-    expect(screen.getByText("\u2193")).toHaveAttribute("aria-hidden", "true");
+    expect(screen.getByText("↑")).toHaveAttribute("aria-hidden", "true");
+    expect(screen.getByText("↓")).toHaveAttribute("aria-hidden", "true");
     expect(screen.getByRole("table").parentElement).toHaveClass("overflow-x-auto");
   });
 });

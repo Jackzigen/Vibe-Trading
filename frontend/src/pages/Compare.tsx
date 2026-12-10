@@ -98,10 +98,17 @@ const METRIC_ALIASES: Record<string, string> = {
 
 function resolveMetric(metrics: Record<string, number> | null, key: string): number | undefined {
   if (!metrics) return undefined;
-  if (metrics[key] !== undefined) return metrics[key];
+  // JSON payloads can carry explicit nulls for a metric (e.g. annual_return
+  // overflows annualization on short samples and is reported as null).
+  // Normalize them to undefined once here so every consumer — formatting,
+  // deltas, verdicts and bar widths — treats the metric as unavailable
+  // instead of silently reading null as 0.
+  const raw = metrics[key] as number | null | undefined;
+  if (raw !== undefined && raw !== null) return raw;
   // Check if any alias maps to this key
   for (const [alias, canonical] of Object.entries(METRIC_ALIASES)) {
-    if (canonical === key && metrics[alias] !== undefined) return metrics[alias];
+    const alt = metrics[alias] as number | null | undefined;
+    if (canonical === key && alt !== undefined && alt !== null) return alt;
   }
   return undefined;
 }
