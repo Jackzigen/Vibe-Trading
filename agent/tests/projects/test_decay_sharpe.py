@@ -77,7 +77,17 @@ def test_a_positive_baseline_turning_negative_is_critical():
 
 @pytest.mark.parametrize(
     ("sharpes", "signal"),
-    [([0.8] * 10, "healthy"), ([3.0] * 5 + [1.1] * 5, "decayed")],
+    [
+        ([0.8] * 10, "healthy"),
+        ([3.0] * 5 + [1.1] * 5, "decayed"),
+        # A stable history longer than the check's old 10-row read.
+        ([0.8] * 20, "healthy"),
+        # A strong start that fell later: the baseline must come from the
+        # same window on both paths, or check() reads only the recent 0.8
+        # rows (healthy) while the scan still sees the 3.0 baseline
+        # (critical) -- the disagreement from #2526.
+        ([3.0] * 10 + [0.8] * 10, "critical"),
+    ],
 )
 def test_both_tools_judge_the_same_relative_signal(tmp_path, sharpes, signal):
     store = idea_store(tmp_path / "projects")
@@ -102,6 +112,10 @@ def test_both_tools_judge_the_same_relative_signal(tmp_path, sharpes, signal):
 
     status = _check(store, artifact_id)
     scan = _scan_tool(store, dry_run=True)
+    entry = next(item for item in scan["ideas"] if item["idea_id"] == artifact_id)
 
     assert status["signal"] == signal
     assert scan["summary"][signal] == 1
+    # Both paths must also recommend the same lifecycle move, or a scan
+    # could file the idea for a transition the check just cleared.
+    assert status["recommended_transition"] == entry.get("recommended_transition")

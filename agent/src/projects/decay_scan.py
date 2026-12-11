@@ -24,10 +24,22 @@ from .store import ProjectStore
 #: Benches a scan needs before it can judge an idea.
 MIN_BENCHES = 3
 
+#: Bench history both decay paths read, so a single idea is judged against
+#: one window. ``check`` used to read 10 rows while ``scan`` read 20 and the
+#: metric helper derives its baseline from the oldest five of whichever rows
+#: it receives, so the same strategy could read ``healthy`` from one tool and
+#: ``critical`` from the other (#2526). The scan's window is kept.
+DECAY_BENCH_LIMIT = 20
+
 
 def _prior_signals(store: ProjectStore, idea_id: str) -> list[DecaySignal]:
     history = store.decay_history(idea_id, limit=10)
     return [snap.decay_signal for snap in reversed(history) if snap.decay_signal is not None]
+
+
+def _decay_benches(store: ProjectStore, idea_id: str) -> list[Any]:
+    """Read the one bench window every decay judgment shares."""
+    return store.benches(idea_id, limit=DECAY_BENCH_LIMIT, bench_types=DECAY_BENCH_TYPES)
 
 
 def check(store: ProjectStore, idea_id: str) -> dict[str, Any]:
@@ -50,7 +62,7 @@ def check(store: ProjectStore, idea_id: str) -> dict[str, Any]:
         raise KeyError(f"idea not found: {idea_id}")
     if idea.kind == "hypothesis":
         raise ValueError("decay is measured on strategies and factors, not hypotheses")
-    benches = store.benches(idea_id, limit=10, bench_types=DECAY_BENCH_TYPES)
+    benches = _decay_benches(store, idea_id)
     if len(benches) < MIN_BENCHES:
         return {"idea_id": idea_id, "signal": "insufficient_data",
                 "message": f"Need at least {MIN_BENCHES} initial or periodic bench results, have {len(benches)}"}
@@ -110,7 +122,7 @@ def scan(
     evaluator = DecayEvaluator()
     for idea in targets:
         counts["total_scanned"] += 1
-        benches = store.benches(idea.idea_id, limit=20, bench_types=DECAY_BENCH_TYPES)
+        benches = _decay_benches(store, idea.idea_id)
         metrics = compute_decay_metrics(benches) if len(benches) >= MIN_BENCHES else {}
         if len(benches) < MIN_BENCHES or not has_decay_inputs(metrics):
             counts["insufficient_data"] += 1
