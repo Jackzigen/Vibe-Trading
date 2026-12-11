@@ -259,8 +259,17 @@ def _attribution_symbol_is_path_safe(symbol: str) -> bool:
     )
 
 
-def _attribution_symbol_cumulative_return(run_dir: Path, symbol: str) -> Optional[float]:
-    """Buy-and-hold close-to-close return for one symbol from its OHLCV artifact.
+def _attribution_symbol_cumulative_return(
+    run_dir: Path, symbol: str, evaluation_dates: Optional[List[str]] = None
+) -> Optional[float]:
+    """Buy-and-hold close-to-close return for one symbol over the eval window.
+
+    Closes outside ``evaluation_dates`` -- the warm-up prefix the engine keeps
+    in the OHLCV artifacts for indicator inspection -- never enter the
+    computation, so runs whose recorded window is byte-identical get identical
+    attribution regardless of warm-up prices (#2527). Callers pass the
+    evaluation-only dates ``equity.csv`` recorded; without a window the whole
+    artifact is read, the historical behavior.
 
     Returns ``last_close / first_close - 1`` over the date-sorted rows, or
     ``None`` when the artifact is missing, too short, or starts non-positive.
@@ -270,11 +279,16 @@ def _attribution_symbol_cumulative_return(run_dir: Path, symbol: str) -> Optiona
     fieldnames, rows = _attribution_read_csv(run_dir / "artifacts" / f"ohlcv_{symbol}.csv")
     if fieldnames is None or "close" not in fieldnames or not rows:
         return None
+    window = set(evaluation_dates) if evaluation_dates is not None else None
     dated: List[Tuple[str, float]] = []
     for row in rows:
         close = _attribution_finite_float(row.get("close"))
-        if close is not None:
-            dated.append((str(row.get("trade_date") or ""), close))
+        if close is None:
+            continue
+        date = str(row.get("trade_date") or "")
+        if window is not None and _attribution_iso_dates([date])[0] not in window:
+            continue
+        dated.append((date, close))
     if len(dated) < 2:
         return None
     dated.sort(key=lambda item: item[0])
@@ -588,6 +602,7 @@ def _attribution_brinson_section(
     portfolio_returns: List[float],
     benchmark_equity_state: str,
     benchmark_equity: Optional[List[float]],
+    evaluation_dates: Optional[List[str]],
     notes: List[str],
 ) -> Optional[Dict[str, Any]]:
     """Build the Brinson-Fachler section in symbol, asset_class, or fallback mode.
@@ -599,6 +614,9 @@ def _attribution_brinson_section(
         portfolio_returns: Portfolio daily returns from ``equity.csv``.
         benchmark_equity_state: ``"ok"``, ``"missing"``, or ``"non_finite"``.
         benchmark_equity: Finite benchmark equity values when state is ``"ok"``.
+        evaluation_dates: Date-part strings the equity curve recorded; the
+            symbol return reader stays inside this window so warm-up bars
+            kept in the OHLCV artifacts cannot move the result.
         notes: Note accumulator; skip reasons are appended here.
 
     Returns:
@@ -612,10 +630,10 @@ def _attribution_brinson_section(
         return None
 
     if benchmark_ticker is None:
-        return _attribution_brinson_symbol_mode(run_dir, codes, weights, notes)
+        return _attribution_brinson_symbol_mode(run_dir, codes, weights, evaluation_dates, notes)
     return _attribution_brinson_asset_class_mode(
         run_dir, benchmark_ticker, weights, portfolio_returns,
-        benchmark_equity_state, benchmark_equity, notes,
+        benchmark_equity_state, benchmark_equity, evaluation_dates, notes,
     )
 
 
@@ -623,6 +641,7 @@ def _attribution_brinson_symbol_mode(
     run_dir: Path,
     codes: List[str],
     weights: Dict[str, float],
+    evaluation_dates: Optional[List[str]],
     notes: List[str],
 ) -> Optional[Dict[str, Any]]:
     """Symbol-mode Brinson: each configured symbol is its own sector.
@@ -635,7 +654,7 @@ def _attribution_brinson_symbol_mode(
     symbols = [symbol for symbol in candidates if symbol in weights] or list(weights)
     returns: Dict[str, float] = {}
     for symbol in symbols:
-        symbol_return = _attribution_symbol_cumulative_return(run_dir, symbol)
+        symbol_return = _attribution_symbol_cumulative_return(run_dir, symbol, evaluation_dates)
         if symbol_return is not None:
             returns[symbol] = symbol_return
     included = [symbol for symbol in symbols if symbol in returns]
@@ -669,6 +688,7 @@ def _attribution_brinson_asset_class_mode(
     portfolio_returns: List[float],
     benchmark_equity_state: str,
     benchmark_equity: Optional[List[float]],
+    evaluation_dates: Optional[List[str]],
     notes: List[str],
 ) -> Optional[Dict[str, Any]]:
     """Asset-class Brinson against an explicit benchmark.
@@ -702,7 +722,7 @@ def _attribution_brinson_asset_class_mode(
             continue
         asset_class = str(_detect_market(symbol))
         class_weights[asset_class] = class_weights.get(asset_class, 0.0) + weight
-        symbol_return = _attribution_symbol_cumulative_return(run_dir, symbol)
+        symbol_return = _attribution_symbol_cumulative_return(run_dir, symbol, evaluation_dates)
         if symbol_return is None:
             unresolved_classes.add(asset_class)
         else:
@@ -882,6 +902,7 @@ def _build_attribution_payload(run_dir: Path) -> Dict[str, Any]:
         portfolio_returns,
         benchmark_state,
         benchmark_equity,
+        dates,
         notes,
     )
     return payload
