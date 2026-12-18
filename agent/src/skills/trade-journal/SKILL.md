@@ -6,7 +6,7 @@ tools: [analyze_trade_journal]
 ---
 # Trade Journal Analysis
 
-For personal strategy extraction, historical validation or future tracking, load the shadow-account skill after the journal analysis. Include both winning and losing trades.
+For personal strategy extraction, historical validation or future tracking, load the shadow-account skill instead. It imports the journal itself, so this analysis does not have to run first. Include both winning and losing trades.
 
 ## Purpose
 
@@ -19,7 +19,7 @@ of their own trading. Two layers are live:
   and numeric evidence: disposition effect, overtrading, chasing momentum,
   anchoring.
 
-Strategy extraction → backtest bridge lands in Phase 4c.
+Strategy extraction and backtesting live in the shadow-account skill.
 
 Supported formats (auto-detected):
 - **同花顺** (Tonghuashun) — A-share CSV, typically GBK-encoded
@@ -40,10 +40,10 @@ analyze_trade_journal(file_path="uploads/xxx.csv", filter_expr="market=china_a")
 ```
 
 `analysis_type`:
-- `full` (default) — profile + behavior (strategy still placeholder)
+- `full` (default) — profile + behavior (`strategy_features` is a placeholder)
 - `profile` — profile metrics only (fastest)
 - `behavior` — 4 behavior diagnostics only
-- `strategy` — Phase 4c placeholder
+- `strategy` — placeholder only; use the shadow-account skill
 
 `filter_expr` (optional):
 - Date range: `"YYYY-MM to YYYY-MM"` or `"YYYY-MM-DD to YYYY-MM-DD"`
@@ -221,8 +221,7 @@ Under `result["behavior"]`:
 - 锚定效应 high → 扩宽价格带，不要死守某个"心理价"
 ```
 
-## Phase 4c preview (not yet implemented)
+## Strategy extraction
 
-Strategy extraction → SignalEngine code gen → auto-backtest lands in Phase 4c.
-When the user asks for it, respond honestly and offer the behavior diagnostics
-instead (they're live).
+`analyze_trade_journal` does not extract a strategy. When the user asks for one,
+load the shadow-account skill.
